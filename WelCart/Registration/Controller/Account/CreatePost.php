@@ -40,6 +40,7 @@ use Magento\Framework\Exception\StateException;
 use Magento\Framework\Exception\InputException;
 use Magento\Framework\Data\Form\FormKey\Validator;
 use Magento\Customer\Controller\AbstractAccount;
+use Magento\Framework\Controller\ResultFactory;
 
 /**
  * Post create customer action
@@ -47,7 +48,7 @@ use Magento\Customer\Controller\AbstractAccount;
  * @SuppressWarnings(PHPMD.TooManyFields)
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
  */
-class CreatePost extends AbstractAccount implements CsrfAwareActionInterface, HttpPostActionInterface
+class CreatePost extends \Magento\Customer\Controller\Account\CreatePost
 {
     /**
      * @var \Magento\Customer\Api\AccountManagementInterface
@@ -178,6 +179,8 @@ class CreatePost extends AbstractAccount implements CsrfAwareActionInterface, Ht
      *
      * @SuppressWarnings(PHPMD.ExcessiveParameterList)
      */
+     protected $_resultFactory;
+     
     public function __construct(
         Context $context,
         Session $customerSession,
@@ -198,7 +201,8 @@ class CreatePost extends AbstractAccount implements CsrfAwareActionInterface, Ht
         DataObjectHelper $dataObjectHelper,
         AccountRedirect $accountRedirect,
         CustomerRepository $customerRepository,
-        Validator $formKeyValidator = null
+        Validator $formKeyValidator = null,
+        ResultFactory $ResultFactoryData
     ) {
         $this->session = $customerSession;
         $this->scopeConfig = $scopeConfig;
@@ -219,7 +223,28 @@ class CreatePost extends AbstractAccount implements CsrfAwareActionInterface, Ht
         $this->accountRedirect = $accountRedirect;
         $this->formKeyValidator = $formKeyValidator ?: ObjectManager::getInstance()->get(Validator::class);
         $this->customerRepository = $customerRepository;
-        parent::__construct($context);
+        $this->_resultFactory = $ResultFactoryData;
+        parent::__construct(
+        $context,
+        $customerSession,
+        $scopeConfig,
+        $storeManager,
+        $accountManagement,
+        $addressHelper,
+        $urlFactory,
+        $formFactory,
+        $subscriberFactory,
+        $regionDataFactory,
+        $addressDataFactory,
+        $customerDataFactory,
+        $customerUrl,
+        $registration,
+        $escaper,
+        $customerExtractor,
+        $dataObjectHelper,
+        $accountRedirect,
+        $customerRepository        
+        );
     }
 
     /**
@@ -375,7 +400,32 @@ class CreatePost extends AbstractAccount implements CsrfAwareActionInterface, Ht
             $extensionAttributes = $customer->getExtensionAttributes();
             $extensionAttributes->setIsSubscribed($this->getRequest()->getParam('is_subscribed', false));
             $customer->setExtensionAttributes($extensionAttributes);
-
+            
+            $cmMobile = $this->getRequest()->getParam('customer_mobile');
+            $mobile_otp = $this->getRequest()->getParam('mobile_otp');
+            $verify_otp = $this->getRequest()->getParam('verify_otp');
+            $otp_counter = $this->getRequest()->getParam('otp_counter');
+            $created_at = $this->getRequest()->getParam('created_at');
+            $otpVerify = $this->verifyNumericOTP($mobile_otp,$verify_otp,$otp_counter,$created_at); 
+            //var_dump($otp_counter);
+            //die();
+            if ($otpVerify['minis'] < 30 && $otpVerify['otp_counter']==4) {
+            	throw new InputException(__('Please try
+again after the specific time.'));
+            } 
+                      
+            if($cmMobile && !$otpVerify['verify_otp']){  
+              $n = 6;
+              $otp = $this->generateNumericOTP($n);
+              $firstName = $this->getRequest()->getParam('firstname');
+              $lastName = $this->getRequest()->getParam('lastname');
+              $cmEmail = $this->getRequest()->getParam('email');
+              $otpCounter = 1 + intval($otp_counter);
+              $createdAt = $created_at ? $created_at:strtotime("now");
+              $params = ['OTP' => $otp, 'email'=>$cmEmail, 'password'=>$password,'firstname'=>$firstName,'lastname'=>$lastName,'customer_mobile' =>$cmMobile,'otp_counter'=>$otpCounter,'created_at' => $createdAt];       
+              $resultRedirect->setPath('customer/account/create/',$params);
+              return $resultRedirect;       
+             }
             $customer = $this->accountManagement
                 ->createAccount($customer, $password, $redirectUrl);
 
@@ -512,4 +562,42 @@ class CreatePost extends AbstractAccount implements CsrfAwareActionInterface, Ht
 
         return $message;
     }
+    
+    // Function to generate OTP
+    public function generateNumericOTP($n) {
+    
+    // Take a generator string which consist of
+    // all numeric digits
+    $generator = "1357902468";
+
+    // Iterate for n-times and pick a single character
+    // from generator and append it to $result
+    
+    // Login for generating a random character from generator
+    //   ---generate a random number
+    //   ---take modulus of same with length of generator (say i)
+    //   ---append the character at place (i) from generator to result
+
+    $result = "";
+
+    for ($i = 1; $i <= $n; $i++) {
+        $result .= substr($generator, (rand()%(strlen($generator))), 1);
+    }
+
+    // Return result
+    return $result;
+}
+   // OTP verification 
+   public function verifyNumericOTP($originalOTP,$verify_otp,$otp_counter,$created_at) {
+        $start = $created_at;
+        $end = strtotime('now');
+        $mins = ($end - $start) / 60;
+        $otp_counter++;
+        
+   	if($originalOTP===$verify_otp){
+   		return ['minis'=>$mins,'otp_counter'=>$otp_counter,'verify_otp' => $verify_otp];
+   	}else{
+   	  return ['minis'=>$mins,'otp_counter'=>$otp_counter,'verify_otp' => 0];
+   	}
+   }
 }
